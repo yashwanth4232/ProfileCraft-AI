@@ -1,0 +1,112 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function ownsUserResource() {
+      return signedIn() && request.auth.uid == resource.data.userId;
+    }
+
+    function createsOwnUserResource() {
+      return signedIn() && request.auth.uid == request.resource.data.userId;
+    }
+
+    function ownsRecruiterResource() {
+      return signedIn() && request.auth.uid == resource.data.recruiterId;
+    }
+
+    match /users/{userId} {
+      allow read, write: if signedIn() && request.auth.uid == userId;
+    }
+
+    match /portfolioDrafts/{draftId} {
+      allow create: if createsOwnUserResource();
+      allow read, update, delete: if ownsUserResource();
+    }
+
+    match /generatedPortfolios/{portfolioId} {
+      allow create: if createsOwnUserResource();
+      allow read: if ownsUserResource() || resource.data.visibility in ['public', 'unlisted'];
+      allow update: if ownsUserResource()
+        || (
+          resource.data.visibility in ['public', 'unlisted']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'viewCount',
+            'uniqueVisitorCount',
+            'visitorKeys',
+            'shareCount'
+          ])
+        )
+        || (
+          signedIn()
+          && resource.data.visibility in ['public', 'unlisted']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'recruiterSearchCount',
+            'recruiterViewCount',
+            'candidateSaveCount'
+          ])
+        );
+      allow delete: if ownsUserResource();
+    }
+
+    match /recruiters/{recruiterId} {
+      allow read, write: if signedIn() && request.auth.uid == recruiterId;
+    }
+
+    match /recruiterSearches/{searchId} {
+      allow create: if signedIn() && request.auth.uid == request.resource.data.recruiterId;
+      allow read, update, delete: if ownsRecruiterResource();
+    }
+
+    match /jobMatches/{matchId} {
+      allow create: if signedIn() && request.auth.uid == request.resource.data.recruiterId;
+      allow read, update, delete: if ownsRecruiterResource();
+    }
+
+    match /shortlists/{shortlistId} {
+      allow create: if signedIn() && request.auth.uid == request.resource.data.recruiterId;
+      allow read, update, delete: if ownsRecruiterResource();
+    }
+
+    match /portfolioExports/{exportId} {
+      allow create: if createsOwnUserResource();
+      allow read, update, delete: if ownsUserResource();
+    }
+
+    match /reviewRequests/{requestId} {
+      allow create: if signedIn() && request.auth.uid == request.resource.data.ownerId;
+      allow read: if (signedIn() && request.auth.uid == resource.data.ownerId) || resource.data.status in ['Pending', 'Completed'];
+      allow update: if (signedIn() && request.auth.uid == resource.data.ownerId)
+        || (
+          resource.data.status == 'Pending'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status',
+            'completedAt',
+            'reviewId'
+          ])
+        );
+      allow delete: if signedIn() && request.auth.uid == resource.data.ownerId;
+    }
+
+    match /reviews/{reviewId} {
+      allow create: if request.resource.data.reviewAccessToken is string
+        && get(/databases/$(database)/documents/reviewRequests/$(request.resource.data.reviewRequestId)).data.accessToken == request.resource.data.reviewAccessToken
+        && get(/databases/$(database)/documents/reviewRequests/$(request.resource.data.reviewRequestId)).data.expiresAt > request.time;
+      allow read, update, delete: if signedIn() && request.auth.uid == resource.data.ownerId;
+    }
+
+    match /portfolioFeedback/{feedbackId} {
+      allow create: if request.resource.data.reviewAccessToken is string
+        && get(/databases/$(database)/documents/reviews/$(request.resource.data.reviewId)).data.reviewAccessToken == request.resource.data.reviewAccessToken;
+      allow read, update, delete: if signedIn() && request.auth.uid == resource.data.ownerId;
+    }
+
+    match /portfolioVersions/{versionId} {
+      allow create: if signedIn() && request.auth.uid == request.resource.data.ownerId;
+      allow read, update, delete: if signedIn() && request.auth.uid == resource.data.ownerId;
+    }
+  }
+}
